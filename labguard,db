@@ -1,0 +1,217 @@
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from threading import Lock
+import math
+import time
+
+from flask import Flask, jsonify, render_template, request
+from waitress import serve
+
+
+app = Flask(__name__)
+
+MAX_REQUESTS = 2
+WINDOW_SECONDS = 10
+BLOCK_SECONDS = 30
+PORT = 8001
+
+attempts = defaultdict(deque)
+blocked_until = {}
+events = deque(maxlen=100)
+state_lock = Lock()
+
+
+def add_event(kind, client, message):
+    events.appendleft({
+        "time": datetime.now(timezone.utc).isoformat(
+            timespec="seconds"
+        ),
+        "kind": kind,
+        "client": client,
+        "message": message,
+    })
+
+
+def expire_restrictions(now):
+    expired_clients = [
+        client
+        for client, deadline in blocked_until.items()
+        if now >= deadline
+    ]
+
+    for client in expired_clients:
+        del blocked_until[client]
+        attempts.pop(client, None)
+
+        add_event(
+            "recovery",
+            client,
+            "Temporary restriction expired. Requests are allowed again.",
+        )
+
+
+@app.after_request
+def disable_caching(response):
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/")
+def dashboard():
+    return render_template("index.html")
+
+
+@app.get("/api/status")
+def status():
+    now = time.monotonic()
+
+    with state_lock:
+        expire_restrictions(now)
+
+        restrictions = []
+
+        for client, deadline in blocked_until.items():
+            restrictions.append({
+                "client": client,
+                "remaining_seconds": max(
+                    0,
+                    math.ceil(deadline - now),
+                ),
+            })
+
+        return jsonify({
+            "version": "LabGuard-Third-Request-v1",
+            "mode": "Local application-level test",
+            "scope": "/demo-service only",
+            "allowed_requests": MAX_REQUESTS,
+            "trigger_request": MAX_REQUESTS + 1,
+            "window_seconds": WINDOW_SECONDS,
+            "block_seconds": BLOCK_SECONDS,
+            "active_restrictions": restrictions,
+            "events": list(events),
+        })
+
+
+@app.get("/demo-service")
+def demo_service():
+    client = request.remote_addr or "unknown"
+    now = time.monotonic()
+
+    with state_lock:
+        expire_restrictions(now)
+
+        if client in blocked_until:
+            remaining = max(
+                1,
+                math.ceil(blocked_until[client] - now),
+            )
+
+            response = jsonify({
+                "status": "restricted",
+                "message": "Temporary restriction is still active.",
+                "retry_after_seconds": remaining,
+            })
+
+            response.status_code = 429
+            response.headers["Retry-After"] = str(remaining)
+            return response
+
+        history = attempts[client]
+
+        while history and now - history[0] >= WINDOW_SECONDS:
+            history.popleft()
+
+        history.append(now)
+        request_count = len(history)
+
+        if request_count > MAX_REQUESTS:
+            blocked_until[client] = now + BLOCK_SECONDS
+
+            alert_message = (
+                "Threshold exceeded: request "
+                + str(request_count)
+                + " within "
+                + str(WINDOW_SECONDS)
+                + " seconds."
+            )
+
+            containment_message = (
+                "Test endpoint restricted for "
+                + str(BLOCK_SECONDS)
+                + " seconds."
+            )
+
+            add_event(
+                "alert",
+                client,
+                alert_message,
+            )
+
+            add_event(
+                "containment",
+                client,
+                containment_message,
+            )
+
+            response = jsonify({
+                "status": "restricted",
+                "message": "Threshold exceeded; restriction applied.",
+                "requests_in_window": request_count,
+                "retry_after_seconds": BLOCK_SECONDS,
+            })
+
+            response.status_code = 429
+            response.headers["Retry-After"] = str(BLOCK_SECONDS)
+            return response
+
+        allowed_message = (
+            "Request allowed: "
+            + str(request_count)
+            + " of "
+            + str(MAX_REQUESTS)
+            + " permitted in the current window."
+        )
+
+        add_event(
+            "request",
+            client,
+            allowed_message,
+        )
+
+        return jsonify({
+            "status": "allowed",
+            "message": "Test service is responding.",
+            "requests_in_window": request_count,
+            "allowed_requests": MAX_REQUESTS,
+            "window_seconds": WINDOW_SECONDS,
+        })
+
+
+if __name__ == "__main__":
+    print()
+    print("LabGuard is starting.", flush=True)
+    print(
+        "Open: http://127.0.0.1:" + str(PORT),
+        flush=True,
+    )
+    print(
+        "Two requests are allowed within ten seconds.",
+        flush=True,
+    )
+    print(
+        "The third request triggers a thirty-second restriction.",
+        flush=True,
+    )
+    print(
+        "Scope: this application's test endpoint only.",
+        flush=True,
+    )
+    print("Press Ctrl+C to stop.", flush=True)
+    print(flush=True)
+
+    serve(
+        app,
+        host="127.0.0.1",
+        port=PORT,
+        threads=4,
+    )

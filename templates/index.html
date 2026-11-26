@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabGuard</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head><body>
+<header>
+  <div><h1>LabGuard</h1><small>Centralized Web Prototype with Simulated Lab Clients</small></div>
+  <div><button class="ghost" onclick="resetAll()">Reset demo</button> <a class="ghost" href="/logout">Log out</a></div>
+</header>
+
+<main>
+<section class="card">
+  <h2>1 · Simulated clients</h2>
+  <div id="clients" class="clients"></div>
+  <div class="row">
+    <label>Selected client
+      <select id="sel">{% for n, ip in clients.items() %}<option value="{{ n }}">{{ n }} ({{ ip }})</option>{% endfor %}</select>
+    </label>
+    <button id="send" onclick="sendReq()">Send request</button>
+    <button class="ghost" onclick="burst()">Send 3 requests (attack)</button>
+  </div>
+  <p class="hint">Threshold: <span id="thr"></span> requests in <span id="win"></span>s triggers containment for <span id="rs"></span>s.</p>
+</section>
+
+<section class="card">
+  <h2>2 · Dependency graph &amp; service health</h2>
+  <svg id="graph" viewBox="0 0 620 230" role="img" aria-label="Dependency graph"></svg>
+  <div class="row small">
+    <span>Fault injection (tests rollback):</span>
+    <span id="faults"></span>
+  </div>
+</section>
+
+<section class="card wide">
+  <h2>3 · Last detection result</h2>
+  <pre id="result">Send requests from a client to begin.</pre>
+</section>
+
+<section class="card wide">
+  <h2>4 · Activity log</h2>
+  <div id="log" class="log"></div>
+</section>
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body></html>

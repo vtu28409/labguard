@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>LabGuard Dashboard</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      color: #172033;
+      font-family: Arial, sans-serif;
+    }
+
+    header {
+      padding: 24px;
+      background: #14213d;
+      color: white;
+    }
+
+    header h1 {
+      margin: 0 0 8px;
+    }
+
+    header p {
+      margin: 0;
+    }
+
+    main {
+      max-width: 1100px;
+      margin: auto;
+      padding: 20px;
+    }
+
+    .notice,
+    .panel,
+    .card {
+      padding: 20px;
+      background: white;
+      border-radius: 12px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+
+    .notice {
+      border-left: 5px solid #d97706;
+      line-height: 1.6;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .value {
+      font-size: 24px;
+      font-weight: bold;
+      margin-top: 12px;
+    }
+
+    .small {
+      color: #64748b;
+      font-size: 14px;
+      margin-top: 8px;
+    }
+
+    .help {
+      color: #475569;
+      line-height: 1.6;
+    }
+
+    button {
+      padding: 12px 16px;
+      margin: 0 8px 10px 0;
+      border: 0;
+      border-radius: 7px;
+      background: #1d4ed8;
+      color: white;
+      cursor: pointer;
+      font-size: 15px;
+    }
+
+    button:hover {
+      background: #1e40af;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+
+    pre {
+      padding: 16px;
+      background: #eaf0f7;
+      border-radius: 8px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 620px;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 12px;
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: top;
+    }
+
+    th {
+      background: #f8fafc;
+    }
+
+    #connection {
+      margin-top: 12px;
+      font-size: 14px;
+    }
+
+    #summary {
+      padding: 14px;
+      border-radius: 8px;
+      background: #eaf0f7;
+      margin-bottom: 14px;
+      line-height: 1.5;
+    }
+
+    #summary.allowed {
+      background: #dcfce7;
+      color: #14532d;
+    }
+
+    #summary.restricted {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+
+    #summary.error {
+      background: #fef3c7;
+      color: #78350f;
+    }
+
+    li {
+      margin-bottom: 8px;
+      line-height: 1.5;
+    }
+
+    footer {
+      padding: 0 20px 24px;
+      text-align: center;
+      color: #64748b;
+      font-size: 13px;
+    }
+
+    @media (max-width: 700px) {
+      .cards {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+
+      main {
+        padding: 12px;
+      }
+
+      header {
+        padding: 20px;
+      }
+
+      button {
+        width: 100%;
+        margin-right: 0;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>LabGuard</h1>
+    <p>Windows-only local detection and containment prototype</p>
+    <div id="connection" role="status">Connecting...</div>
+  </header>
+
+  <main>
+    <div class="notice">
+      Scope: this application's test endpoint only.
+      This prototype does not monitor other lab computers or modify
+      Windows Firewall. Excessive requests trigger a configured
+      threshold; they are not proof of a cyberattack.
+    </div>
+
+    <section class="cards">
+      <div class="card">
+        Mode
+        <div class="value">Live local test</div>
+        <div class="small">Application-level restriction</div>
+      </div>
+
+      <div class="card">
+        Active restrictions
+        <div class="value" id="restrictionCount">—</div>
+        <div class="small" id="restrictionNote">
+          Waiting for backend
+        </div>
+      </div>
+
+      <div class="card">
+        Detection policy
+        <div class="value" id="policy">Loading...</div>
+        <div class="small" id="policyDetails"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Test detection and containment</h2>
+
+      <p id="instructions" class="help">
+        Loading settings from the backend...
+      </p>
+
+      <button id="single" disabled>
+        Send one request
+      </button>
+
+      <button id="burst" disabled>
+        Run automatic test
+      </button>
+
+      <div id="summary" role="status">
+        No test request sent yet.
+      </div>
+
+      <h3>Last test response</h3>
+
+      <p class="help">
+        These response details remain visible until you run another test.
+        The active restriction countdown updates separately.
+      </p>
+
+      <pre id="result">No results yet.</pre>
+    </section>
+
+    <section class="panel">
+      <h2>Active restrictions</h2>
+
+      <ul id="restrictions">
+        <li>Loading...</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Activity log</h2>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (UTC)</th>
+              <th>Type</th>
+              <th>Client</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+
+          <tbody id="events"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer id="version">Backend version: checking...</footer>
+
+  <script>
+    const result = document.getElementById("result");
+    const summary = document.getElementById("summary");
+    const singleButton = document.getElementById("single");
+    const burstButton = document.getElementById("burst");
+
+    let triggerRequest = null;
+    let busy = false;
+    let refreshing = false;
+
+    function setSummary(message, type = "") {
+      summary.textContent = message;
+      summary.className = type;
+    }
+
+    function updateButtons() {
+      const disabled = busy || triggerRequest === null;
+      singleButton.disabled = disabled;
+      burstButton.disabled = disabled;
+    }
+
+    async function sendRequest() {
+      const response = await fetch("/demo-service", {
+        cache: "no-store"
+      });
+
+      const data = await response.json();
+
+      return {
+        http_status: response.status,
+        ...data
+      };
+    }
+
+    async function refresh() {
+      if (refreshing) {
+        return;
+      }
+
+      refreshing = true;
+
+      try {
+        const response = await fetch("/api/status", {
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          throw new Error("Could not load backend status.");
+        }
+
+        const data = await response.json();
+
+        if (
+          typeof data.allowed_requests !== "number" ||
+          typeof data.trigger_request !== "number"
+        ) {
+          throw new Error(
+            "Older backend detected. Check the saved app.py and restart."
+          );
+        }
+
+        triggerRequest = data.trigger_request;
+
+        document.getElementById("connection").textContent =
+          "Connected — updated " + new Date().toLocaleTimeString();
+
+        document.getElementById("version").textContent =
+          "Backend version: " + data.version;
+
+        document.getElementById("restrictionCount").textContent =
+          data.active_restrictions.length;
+
+        document.getElementById("restrictionNote").textContent =
+          data.active_restrictions.length > 0
+            ? "Temporary test-endpoint restriction active"
+            : "No current restriction";
+
+        document.getElementById("policy").textContent =
+          "Restrict request #" + data.trigger_request;
+
+        document.getElementById("policyDetails").textContent =
+          data.allowed_requests + " allowed / " +
+          data.window_seconds + " seconds";
+
+        document.getElementById("instructions").textContent =
+          "Allows " + data.allowed_requests +
+          " requests within " + data.window_seconds +
+          " seconds. Request #" + data.trigger_request +
+          " triggers a " + data.block_seconds +
+          "-second restriction. Click the automatic test button once " +
+          "to send all test requests quickly.";
+
+        burstButton.textContent =
+          "Send " + data.trigger_request + " test requests";
+
+        const restrictionList =
+          document.getElementById("restrictions");
+
+        restrictionList.replaceChildren();
+
+        if (data.active_restrictions.length === 0) {
+          const item = document.createElement("li");
+          item.textContent = "No active restrictions.";
+          restrictionList.appendChild(item);
+        }
+
+        for (const restriction of data.active_restrictions) {
+          const item = document.createElement("li");
+
+          item.textContent =
+            restriction.client + " — " +
+            restriction.remaining_seconds + " seconds remaining";
+
+          restrictionList.appendChild(item);
+        }
+
+        const rows = document.getElementById("events");
+        rows.replaceChildren();
+
+        if (data.events.length === 0) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+
+          cell.colSpan = 4;
+          cell.textContent = "No events yet. Run a test.";
+          row.appendChild(cell);
+          rows.appendChild(row);
+        }
+
+        for (const event of data.events) {
+          const row = document.createElement("tr");
+
+          const values = [
+            event.time,
+            event.kind,
+            event.client,
+            event.message
+          ];
+
+          for (const value of values) {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.appendChild(cell);
+          }
+
+          rows.appendChild(row);
+        }
+      } catch (error) {
+        triggerRequest = null;
+
+        document.getElementById("connection").textContent =
+          "Status unavailable — displayed data may be stale. " +
+          error.message;
+      } finally {
+        refreshing = false;
+        updateButtons();
+      }
+    }
+
+    async function runTest(count) {
+      if (busy) {
+        return;
+      }
+
+      busy = true;
+      updateButtons();
+      setSummary("Sending test requests...");
+
+      try {
+        const responses = [];
+
+        for (let i = 0; i < count; i++) {
+          responses.push(await sendRequest());
+        }
+
+        result.textContent = JSON.stringify(responses, null, 2);
+
+        const last = responses[responses.length - 1];
+
+        if (last.http_status === 429) {
+          setSummary(
+            "RESTRICTED: this client's test requests are temporarily " +
+            "blocked. Retry after approximately " +
+            last.retry_after_seconds + " seconds.",
+            "restricted"
+          );
+        } else if (last.http_status === 200) {
+          setSummary(
+            "ALLOWED: " + last.requests_in_window +
+            " request(s) counted in the current time window.",
+            "allowed"
+          );
+        } else {
+          setSummary(
+            "Unexpected response. Check the response details.",
+            "error"
+          );
+        }
+
+        await refresh();
+      } catch (error) {
+        setSummary(
+          "Request failed. Check the VS Code server terminal.",
+          "error"
+        );
+
+        result.textContent = String(error);
+      } finally {
+        busy = false;
+        updateButtons();
+      }
+    }
+
+    singleButton.addEventListener("click", () => {
+      runTest(1);
+    });
+
+    burstButton.addEventListener("click", () => {
+      if (triggerRequest !== null) {
+        runTest(triggerRequest);
+      }
+    });
+
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

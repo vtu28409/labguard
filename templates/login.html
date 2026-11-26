@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabGuard Login</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0}
+form{background:#1e293b;padding:28px;border-radius:12px;width:min(320px,90vw)}
+input,button{width:100%;padding:10px;margin-top:12px;border-radius:8px;border:1px solid #475569;font-size:16px;box-sizing:border-box}
+input{background:#0f172a;color:#e2e8f0}button{background:#38bdf8;color:#0f172a;border:0;font-weight:600;cursor:pointer}
+.err{color:#f87171;margin-top:8px}
+</style></head><body>
+<form method="post"><h2 style="margin:0">LabGuard</h2><small>Centralized Web Prototype with Simulated Lab Clients</small>
+<input type="password" name="password" placeholder="Password" autofocus required>
+<button>Sign in</button>{% if error %}<div class="err">{{ error }}</div>{% endif %}</form>
+</body></html>
