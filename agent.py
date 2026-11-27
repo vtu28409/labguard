@@ -16,7 +16,10 @@ New in this version
 
 Example (dry-run):
   python agent.py --server https://your-app.onrender.com --token SECRET \
-      --client "Lab PC 1" --watch 192.168.1.50:80
+      --watch 192.168.1.50:80
+  (--client defaults to this PC's hostname; the server registers it automatically.
+   --server / --token / --watch can also come from env vars LABGUARD_SERVER,
+   LABGUARD_AGENT_TOKEN, LABGUARD_WATCH - handy for rolling out to many PCs.)
 
 Do NOT point --watch at the LabGuard server itself, or the agent's own
 reports would be counted as requests.
@@ -26,6 +29,8 @@ import atexit
 import ipaddress
 import os
 import platform
+import random
+import socket
 import subprocess
 import sys
 import time
@@ -121,19 +126,26 @@ def confirm_enforce():
 # ------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser(description="LabGuard lab-PC agent")
-    ap.add_argument("--server", required=True, help="LabGuard server URL")
+    ap.add_argument("--server", default=os.environ.get("LABGUARD_SERVER"),
+                    help="LabGuard server URL (or env LABGUARD_SERVER)")
     ap.add_argument("--token", default=os.environ.get("LABGUARD_AGENT_TOKEN"),
                     help="agent token (or env LABGUARD_AGENT_TOKEN)")
-    ap.add_argument("--client", required=True,
-                    help='name registered on the server, e.g. "Lab PC 1"')
-    ap.add_argument("--watch", required=True, help="protected service ip:port")
+    ap.add_argument("--client", default=os.environ.get("LABGUARD_CLIENT") or socket.gethostname(),
+                    help="this PC's name on the dashboard (default: the PC's hostname, "
+                         "or env LABGUARD_CLIENT). Must be unique per PC.")
+    ap.add_argument("--watch", default=os.environ.get("LABGUARD_WATCH"),
+                    help="protected service ip:port (or env LABGUARD_WATCH)")
     ap.add_argument("--interval", type=float, default=1.0)
-    ap.add_argument("--heartbeat", type=float, default=3.0,
+    ap.add_argument("--heartbeat", type=float, default=5.0,
                     help="seconds between heartbeats to the server")
     ap.add_argument("--enforce", action="store_true",
                     help="actually block (needs admin approval + admin rights)")
     args = ap.parse_args()
 
+    if not args.server:
+        sys.exit("No server: pass --server or set LABGUARD_SERVER")
+    if not args.watch:
+        sys.exit("No service to watch: pass --watch ip:port or set LABGUARD_WATCH")
     if not args.token:
         sys.exit("No token: pass --token or set LABGUARD_AGENT_TOKEN")
 
@@ -175,7 +187,7 @@ def main():
     seen = set()
     block_until = 0.0
     would_block_until = 0.0
-    next_heartbeat = 0.0
+    next_heartbeat = time.time() + random.uniform(0, args.heartbeat)   # spread 50 PCs out
     try:
         while True:
             fresh = new_connections(ip, port, seen)
@@ -197,7 +209,7 @@ def main():
             # heartbeat: shows this PC as online and keeps the local block in
             # step with the server (e.g. an admin released the PC on the dashboard)
             if time.time() >= next_heartbeat:
-                next_heartbeat = time.time() + args.heartbeat
+                next_heartbeat = time.time() + args.heartbeat * random.uniform(0.8, 1.2)
                 hb = post("/api/agent/heartbeat",
                           {"client": args.client, "mode": "enforce" if enforce else "dry-run"})
                 if hb is not None:

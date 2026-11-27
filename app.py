@@ -13,6 +13,7 @@ New in this version
 import hmac
 import json
 import os
+import re
 import smtplib
 import threading
 import time
@@ -49,7 +50,11 @@ CFG = {
 MAX_RESTRICT = 600        # cap for progressive containment
 OFFENSE_RESET = 600       # seconds without an offense before the client is forgiven
 NOTIFY_COOLDOWN = 60      # seconds between identical notifications
-AGENT_ONLINE_SECONDS = 10
+AGENT_ONLINE_SECONDS = 15
+CLIENT_COUNT = max(0, env_int("LABGUARD_CLIENT_COUNT", 50))   # lab PCs pre-listed as 'Lab PC 1..N'
+MAX_CLIENTS = env_int("LABGUARD_MAX_CLIENTS", 200)             # hard cap for auto-registered PCs
+AUTO_REGISTER = os.environ.get("LABGUARD_AUTO_REGISTER", "1") != "0"
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,39}$")
 
 lock = threading.Lock()
 change = threading.Condition()   # wakes live-stream listeners when state changes
@@ -57,11 +62,7 @@ _last_notify = {}
 _log_id = 0
 
 # ---------------------------------------------------------------- model
-CLIENT_DEFS = {
-    "Lab PC 1": "192.168.1.101",
-    "Lab PC 2": "192.168.1.102",
-    "Lab PC 3": "192.168.1.103",
-}
+CLIENT_DEFS = {f"Lab PC {i}": f"192.168.1.{100 + i}" for i in range(1, CLIENT_COUNT + 1)}
 SERVICES = ["Web Service", "Database Service", "File Service"]
 
 
@@ -205,7 +206,8 @@ def watchdog():
         cur = {n for n in CLIENT_DEFS if is_restricted(n)}
         if not cur:
             return
-        broken = [s for s in SERVICES if base[s] and not service_availability(cur)[s]]
+        now_av = service_availability(cur)
+        broken = [s for s in SERVICES if base[s] and not now_av[s]]
         if not broken:
             return
         newest = max(cur, key=lambda x: STATE["clients"][x]["restricted_at"])
@@ -221,23 +223,19 @@ def housekeeping():
 # ---------------------------------------------------------------- dependency logic
 def service_availability(restricted):
     """A service is Available if it is healthy AND reachable from at least one
-    non-restricted client through the dependency graph (so every dependency on
-    the path, e.g. Web Service for the Database, must also be healthy)."""
-    active = [n for n in CLIENT_DEFS if n not in restricted]
-    result = {}
-    for svc in SERVICES:
-        ok = STATE["service_up"][svc]
-        reachable = False
-        if ok:
-            for c in active:
-                for path in nx.all_simple_paths(GRAPH, c, svc):
-                    if all(STATE["service_up"].get(p, True) for p in path[1:]):
-                        reachable = True
-                        break
-                if reachable:
-                    break
-        result[svc] = reachable
-    return result
+    non-restricted client through the dependency graph (every dependency on the
+    path, e.g. Web Service for the Database, must also be healthy).
+    One multi-source traversal, so cost stays tiny even with 50+ clients."""
+    up = STATE["service_up"]
+    frontier = [n for n in CLIENT_DEFS if n not in restricted]
+    seen = set(frontier)
+    while frontier:
+        node = frontier.pop()
+        for nxt in GRAPH.successors(node):
+            if nxt not in seen and up.get(nxt, True):
+                seen.add(nxt)
+                frontier.append(nxt)
+    return {svc: bool(up[svc]) and svc in seen for svc in SERVICES}
 
 
 def impact_analysis(target):
@@ -251,6 +249,32 @@ def impact_analysis(target):
 
 def label(avail):
     return {s: ("Available" if v else "UNAVAILABLE") for s, v in avail.items()}
+
+
+# ---------------------------------------------------------------- registration
+def ensure_client(name, ip=None):
+    """Return True if `name` is (now) a known client. Unknown names are
+    auto-registered (agents default to their hostname) up to MAX_CLIENTS.
+    Caller must hold `lock`."""
+    if name in CLIENT_DEFS:
+        return True
+    if not AUTO_REGISTER or not isinstance(name, str) or not NAME_RE.match(name):
+        return False
+    if len(CLIENT_DEFS) >= MAX_CLIENTS:
+        return False
+    CLIENT_DEFS[name] = ip or "unknown"
+    GRAPH.add_node(name, kind="client", ip=CLIENT_DEFS[name])
+    GRAPH.add_edge(name, "Web Service")
+    STATE["clients"][name] = {"ip": CLIENT_DEFS[name], "requests": [], "total": 0, "alert": False,
+                              "restricted_until": 0.0, "restricted_at": 0.0,
+                              "offenses": 0, "last_offense": 0.0, "history": []}
+    log(name, f"{name}: new lab PC registered ({CLIENT_DEFS[name]}).")
+    return True
+
+
+def caller_ip():
+    fwd = request.headers.get("X-Forwarded-For", "")
+    return (fwd.split(",")[0].strip() if fwd else request.remote_addr) or "unknown"
 
 
 # ---------------------------------------------------------------- auth
@@ -358,6 +382,7 @@ def api_stream():
             yield f"data: {payload}\n\n"
             with change:
                 change.wait(timeout=1.0)
+            time.sleep(0.4)          # with 50 PCs, state changes constantly - cap push rate
     return Response(stream_with_context(gen()), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -378,11 +403,13 @@ def api_agent_report():
     decision; the agent decides (dry-run vs enforce) what to do locally."""
     data = request.get_json(silent=True) or {}
     name = data.get("client")
-    if name not in CLIENT_DEFS:
-        return jsonify(error="unknown client"), 400
+    with lock:
+        if not ensure_client(name, caller_ip()):
+            return jsonify(error="unknown client"), 400
     out = process_request(name)
-    out["restrict_seconds"] = out["state"]["clients"][name]["seconds_left"]
-    return jsonify(out)
+    slim = {k: out.get(k) for k in ("client", "status", "result", "action", "reason") if k in out}
+    slim["restrict_seconds"] = out["state"]["clients"][name]["seconds_left"]
+    return jsonify(slim)         # no full dashboard state: 50 PCs x big payloads adds up
 
 
 @app.route("/api/agent/heartbeat", methods=["POST"])
@@ -390,9 +417,9 @@ def api_agent_report():
 def api_agent_heartbeat():
     data = request.get_json(silent=True) or {}
     name = data.get("client")
-    if name not in CLIENT_DEFS:
-        return jsonify(error="unknown client"), 400
     with lock:
+        if not ensure_client(name, caller_ip()):
+            return jsonify(error="unknown client"), 400
         housekeeping()
         STATE["agents"][name] = {"last_seen": now(), "mode": data.get("mode", "unknown")}
         left = max(0, int(round(STATE["clients"][name]["restricted_until"] - now())))
