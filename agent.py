@@ -8,6 +8,12 @@ Real blocking needs BOTH:  --enforce  AND  the lab admin's approval phrase
 (typed at startup, or set in env LABGUARD_ADMIN_APPROVAL). It also needs
 administrator/root rights because it edits the local firewall.
 
+New in this version
+  * Heartbeat every --heartbeat seconds: the dashboard shows this PC as online,
+    and if an admin releases the PC on the dashboard the block is lifted at once.
+  * Stale firewall rules left by a crash are removed at startup (enforce mode).
+  * "Server unreachable" is printed once per outage instead of on every request.
+
 Example (dry-run):
   python agent.py --server https://your-app.onrender.com --token SECRET \
       --client "Lab PC 1" --watch 192.168.1.50:80
@@ -43,6 +49,20 @@ class Firewall:
     def _run(self, cmd):
         return subprocess.run(cmd, capture_output=True, text=True)
 
+    def _delete_cmd(self):
+        if self.windows:
+            return ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={RULE_NAME}"]
+        return ["iptables", "-D", "OUTPUT", "-d", self.ip,
+                "-m", "comment", "--comment", RULE_NAME, "-j", "REJECT"]
+
+    def cleanup(self):
+        """Remove rules left behind by an earlier run that was killed."""
+        if self.windows:
+            self._run(self._delete_cmd())
+        else:
+            while self._run(self._delete_cmd()).returncode == 0:
+                pass
+
     def block(self):
         if self.active:
             return True
@@ -63,13 +83,7 @@ class Firewall:
     def unblock(self):
         if not self.active:
             return
-        if self.windows:
-            self._run(["netsh", "advfirewall", "firewall", "delete", "rule",
-                       f"name={RULE_NAME}"])
-        else:
-            self._run(["iptables", "-D", "OUTPUT", "-d", self.ip,
-                       "-m", "comment", "--comment", RULE_NAME,
-                       "-j", "REJECT"])
+        self._run(self._delete_cmd())
         self.active = False
 
 
@@ -114,6 +128,8 @@ def main():
                     help='name registered on the server, e.g. "Lab PC 1"')
     ap.add_argument("--watch", required=True, help="protected service ip:port")
     ap.add_argument("--interval", type=float, default=1.0)
+    ap.add_argument("--heartbeat", type=float, default=3.0,
+                    help="seconds between heartbeats to the server")
     ap.add_argument("--enforce", action="store_true",
                     help="actually block (needs admin approval + admin rights)")
     args = ap.parse_args()
@@ -133,22 +149,33 @@ def main():
             print("Approval not given - staying in DRY-RUN.")
 
     fw = Firewall(ip)
+    if enforce:
+        fw.cleanup()                      # remove any rule a crashed run left behind
     atexit.register(fw.unblock)           # never leave a rule behind
     mode = "ENFORCE" if enforce else "DRY-RUN (report only)"
     print(f"LabGuard agent for '{args.client}' watching {ip}:{port} - {mode}")
 
+    server_ok = True
+
     def post(path, payload):
+        nonlocal server_ok
         try:
             r = requests.post(server + path, json=payload, headers=headers, timeout=5)
             r.raise_for_status()
+            if not server_ok:
+                print("  server reachable again.")
+                server_ok = True
             return r.json()
         except requests.RequestException as e:
-            print(f"  server unreachable: {e}")
+            if server_ok:                 # print once per outage
+                print(f"  server unreachable: {e}")
+                server_ok = False
             return None
 
     seen = set()
     block_until = 0.0
     would_block_until = 0.0
+    next_heartbeat = 0.0
     try:
         while True:
             fresh = new_connections(ip, port, seen)
@@ -167,6 +194,26 @@ def main():
                         would_block_until = time.time() + secs
                         print(f"  DRY-RUN: would block {ip} for {secs}s")
 
+            # heartbeat: shows this PC as online and keeps the local block in
+            # step with the server (e.g. an admin released the PC on the dashboard)
+            if time.time() >= next_heartbeat:
+                next_heartbeat = time.time() + args.heartbeat
+                hb = post("/api/agent/heartbeat",
+                          {"client": args.client, "mode": "enforce" if enforce else "dry-run"})
+                if hb is not None:
+                    left = hb.get("restrict_seconds", 0)
+                    if enforce and fw.active:
+                        if left <= 0:
+                            fw.unblock()
+                            block_until = 0.0
+                            print(f"  released by server - unblocked {ip}")
+                        else:
+                            block_until = time.time() + left
+                    elif not enforce and would_block_until and left <= 0:
+                        would_block_until = 0.0
+                        print("  DRY-RUN: released by server")
+
+            # local timer is the fail-safe if the server cannot be reached
             if enforce and fw.active and time.time() >= block_until:
                 fw.unblock()
                 print(f"  restriction over - unblocked {ip}")

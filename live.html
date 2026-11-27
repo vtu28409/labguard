@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LabGuard - Live</title>
+<style>
+:root{--bg:#f2f5f4;--panel:#fff;--ink:#17231f;--muted:#5b6a63;--line:#d8e0dc;--ok:#1d7a55;--warn:#a86b00;--bad:#c0392b;--accent:#0e5a62;--okbg:#e3f3ec;--warnbg:#fbf0d9;--badbg:#fbe4e1}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1514;--panel:#172120;--ink:#e6efeb;--muted:#9bb0a7;--line:#2a3835;--ok:#58c79a;--warn:#e3b04b;--bad:#f0786b;--accent:#6cc4cc;--okbg:#17352a;--warnbg:#3a2f14;--badbg:#3d1d19}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{font-size:20px;margin:0 8px 0 0}
+h2{font-size:15px;margin:0 0 10px}
+.pill{padding:2px 10px;border-radius:99px;font-size:13px;background:var(--badbg);color:var(--bad)}
+.pill.on{background:var(--okbg);color:var(--ok)}
+.sp{flex:1}
+button,a.btn{font:inherit;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer;text-decoration:none}
+button:hover,a.btn:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.danger{color:var(--bad)}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.2fr);gap:16px;padding:16px 20px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-left:5px solid var(--ok);border-radius:8px;padding:12px;background:var(--panel)}
+.card.alert{border-left-color:var(--warn)}
+.card.restricted{border-left-color:var(--bad)}
+.card h3{margin:0;font-size:16px}
+.meta{color:var(--muted);font-size:13px}
+.badge{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--line);margin-right:4px}
+.badge.ok{background:var(--okbg);color:var(--ok)}.badge.bad{background:var(--badbg);color:var(--bad)}
+.status{font-weight:600;margin:8px 0 4px}
+.restricted .status{color:var(--bad)}.alert .status{color:var(--warn)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:4px 0}
+.bar i{display:block;height:100%;background:var(--ok)}
+.alert .bar i{background:var(--warn)}.restricted .bar i{background:var(--bad)}
+svg.spark{width:100%;height:34px;display:block;margin:4px 0}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.svc{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+.svc:first-of-type{border-top:0}
+.svc b{flex:1;font-weight:500}
+.up{color:var(--ok)}.down{color:var(--bad);font-weight:600}
+ul{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto}
+li{padding:5px 0;border-top:1px solid var(--line);font-size:13px}
+li:first-child{border-top:0}
+li.alert{color:var(--bad)}li.warn{color:var(--warn)}
+li .t{color:var(--muted);margin-right:6px}
+form.cfg{display:grid;grid-template-columns:1fr 90px;gap:6px 10px;align-items:center;font-size:13px}
+input[type=number]{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:9;max-width:340px}
+.toast{padding:10px 14px;border-radius:8px;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--warn);box-shadow:0 2px 8px rgba(0,0,0,.2);font-size:14px}
+.toast.alert{border-left-color:var(--bad)}
+@media(prefers-reduced-motion:no-preference){.toast{animation:in .25s ease-out}@keyframes in{from{transform:translateX(30px);opacity:0}}}
+</style>
+</head>
+<body>
+<header>
+  <h1>LabGuard</h1>
+  <span id="conn" class="pill">connecting</span>
+  <span class="sp"></span>
+  <button id="enable">Enable alerts</button>
+  <button id="relall" class="danger">Release all</button>
+  <a class="btn" href="/">Classic view</a>
+  <a class="btn" href="/logout">Log out</a>
+</header>
+
+<main>
+  <section>
+    <div class="panel"><h2>Lab PCs</h2><div id="cards" class="cards"></div></div>
+    <div class="panel"><h2>Event log</h2><ul id="log"></ul></div>
+  </section>
+  <section>
+    <div class="panel"><h2>Services</h2><div id="svcs"></div></div>
+    <div class="panel"><h2>Rollbacks</h2><ul id="rb"><li class="meta">None yet.</li></ul></div>
+    <div class="panel">
+      <h2>Detection settings</h2>
+      <form class="cfg" id="cfg">
+        <label for="c_threshold">Burst: requests</label><input type="number" id="c_threshold" min="1">
+        <label for="c_window">Burst window (s)</label><input type="number" id="c_window" min="1">
+        <label for="c_long_threshold">Sustained: requests</label><input type="number" id="c_long_threshold" min="1">
+        <label for="c_long_window">Sustained window (s)</label><input type="number" id="c_long_window" min="1">
+        <label for="c_restrict">First restriction (s)</label><input type="number" id="c_restrict" min="5">
+      </form>
+      <div class="row"><button id="save">Save settings</button><span id="cfgmsg" class="meta"></span></div>
+      <p class="meta">Repeat offenders get 4x longer each time, up to 10 minutes. Settings reset when the server restarts.</p>
+    </div>
+    <div class="panel">
+      <h2>Notifications</h2>
+      <p class="meta" id="notif"></p>
+      <div class="row"><button id="ntest">Send test notification</button></div>
+    </div>
+  </section>
+</main>
+<div id="toasts" aria-live="polite"></div>
+
+<script>
+let lastId = null, cfgFilled = false, audio = null, src = null, poll = null;
+const spark = {};   // client -> recent in-window counts
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function api(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                               body: JSON.stringify(body || {})});
+  if (r.status === 401) { location.href = '/login'; return null; }
+  return r.json();
+}
+
+function toast(msg, level) {
+  const d = document.createElement('div');
+  d.className = 'toast ' + level; d.textContent = msg;
+  $('toasts').appendChild(d);
+  setTimeout(() => d.remove(), 8000);
+}
+
+function beep() {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = 660; g.gain.value = 0.08;
+  o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.25);
+}
+
+function handleNew(log) {
+  if (lastId === null) { lastId = log.length ? log[0].id : 0; return; }   // no toasts for old history
+  const fresh = log.filter(e => e.id > lastId).reverse();
+  if (log.length) lastId = Math.max(lastId, log[0].id);
+  for (const e of fresh) {
+    if (e.level !== 'alert' && e.level !== 'warn') continue;
+    toast(e.msg, e.level);
+    beep();
+    if ('Notification' in window && Notification.permission === 'granted' && document.hidden)
+      new Notification('LabGuard', {body: e.msg});
+  }
+}
+
+function sparkline(name, v) {
+  const a = spark[name] = (spark[name] || []).concat(v).slice(-60);
+  const max = Math.max(4, ...a);
+  const pts = a.map((y, i) => `${(i / 59 * 100).toFixed(1)},${(32 - y / max * 30).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none" aria-hidden="true">` +
+         `<polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function render(s) {
+  handleNew(s.log);
+  const cfg = s.config;
+  $('cards').innerHTML = Object.entries(s.clients).map(([n, c]) => {
+    const ag = s.agents[n];
+    const cls = c.restricted ? 'restricted' : c.alert ? 'alert' : '';
+    const status = c.restricted ? `Restricted - ${c.seconds_left}s left` : c.alert ? 'Alert' : 'Normal';
+    const pct = Math.min(100, c.in_window / cfg.threshold * 100);
+    return `<div class="card ${cls}">
+      <h3>${esc(n)}</h3><div class="meta">${esc(c.ip)}</div>
+      <div style="margin-top:6px">
+        <span class="badge ${ag.online ? 'ok' : 'bad'}">agent ${ag.online ? 'online (' + esc(ag.mode) + ')' : 'offline'}</span>
+        ${c.whitelisted ? '<span class="badge">whitelisted</span>' : ''}
+        ${c.offenses ? `<span class="badge bad">offenses ${c.offenses}</span>` : ''}
+      </div>
+      <div class="status">${status}</div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="meta">${c.in_window}/${cfg.threshold} in ${cfg.window}s &middot; ${c.in_long_window}/${cfg.long_threshold} in ${cfg.long_window}s &middot; ${c.total} total</div>
+      ${sparkline(n, c.in_window)}
+      <div class="row">
+        <button data-act="req" data-c="${esc(n)}">Send request</button>
+        <button data-act="rel" data-c="${esc(n)}">Release</button>
+        <button data-act="wl" data-c="${esc(n)}" data-on="${c.whitelisted ? 0 : 1}">${c.whitelisted ? 'Remove whitelist' : 'Whitelist'}</button>
+      </div></div>`;
+  }).join('');
+
+  $('svcs').innerHTML = Object.entries(s.services).map(([n, v]) => {
+    const up = s.service_up[n];
+    return `<div class="svc"><b>${esc(n)}</b><span class="${v === 'Available' ? 'up' : 'down'}">${esc(v)}</span>
+      <button data-act="fault" data-s="${esc(n)}" data-up="${up ? 0 : 1}">${up ? 'Simulate fault' : 'Restore'}</button></div>`;
+  }).join('');
+
+  $('log').innerHTML = s.log.map(e => `<li class="${e.level}"><span class="t">${esc(e.t)}</span>${esc(e.msg)}</li>`).join('');
+  $('rb').innerHTML = s.rollbacks.length
+    ? s.rollbacks.map(r => `<li><span class="t">${esc(r.t)}</span><b>${esc(r.client)}</b> - ${esc(r.reason)} <span class="meta">(${esc(r.by)})</span></li>`).join('')
+    : '<li class="meta">None yet.</li>';
+  $('notif').textContent = `Dashboard alerts: on. E-mail: ${s.notify.email ? 'configured' : 'not configured'}. Telegram: ${s.notify.telegram ? 'configured' : 'not configured'}.`;
+
+  if (!cfgFilled || !document.getElementById('cfg').contains(document.activeElement)) {
+    for (const k of Object.keys(cfg)) $('c_' + k).value = cfg[k];
+    cfgFilled = true;
+  }
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const a = b.dataset.act; let s;
+  if (a === 'req') s = (await api('/api/request', {client: b.dataset.c}) || {}).state;
+  if (a === 'rel') s = await api('/api/release', {client: b.dataset.c});
+  if (a === 'wl') s = await api('/api/whitelist', {client: b.dataset.c, on: b.dataset.on === '1'});
+  if (a === 'fault') s = await api('/api/fault', {service: b.dataset.s, up: b.dataset.up === '1'});
+  if (s) render(s);
+});
+
+$('relall').onclick = async () => { const s = await api('/api/release_all'); if (s) render(s); };
+$('ntest').onclick = async () => { await api('/api/notify/test'); toast('Test notification sent to the configured channels.', 'warn'); };
+$('save').onclick = async () => {
+  const body = {};
+  for (const k of ['threshold', 'window', 'long_threshold', 'long_window', 'restrict']) body[k] = $('c_' + k).value;
+  const s = await api('/api/config', body);
+  $('cfgmsg').textContent = s && s.error ? s.error : 'Saved.';
+  if (s && !s.error) render(s);
+};
+$('enable').onclick = () => {
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  if ('Notification' in window) Notification.requestPermission();
+  $('enable').textContent = 'Alerts enabled'; beep();
+};
+
+function setConn(on) { const c = $('conn'); c.textContent = on ? 'live' : 'reconnecting'; c.className = 'pill' + (on ? ' on' : ''); }
+
+function connect() {
+  src = new EventSource('/api/stream');
+  src.onopen = () => { setConn(true); clearInterval(poll); poll = null; };
+  src.onmessage = ev => render(JSON.parse(ev.data));
+  src.onerror = () => {                       // fall back to polling until the stream returns
+    setConn(false);
+    if (!poll) poll = setInterval(async () => {
+      const r = await fetch('/api/state');
+      if (r.status === 401) location.href = '/login';
+      else if (r.ok) render(await r.json());
+    }, 2000);
+  };
+}
+connect();
+</script>
+</body>
+</html>
